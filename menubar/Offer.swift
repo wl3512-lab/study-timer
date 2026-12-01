@@ -5,6 +5,7 @@
 //   1. math is due within 7 days (homework Thursdays 11:59 pm, quiz Fridays 11:59 pm)
 //   2. you've done under 25 min of math today
 //   3. your calendar is free right now (busy blocks from the planner's ~/.study-cache.json)
+//      and stays free for at least 60 min (room for a real pomodoro block)
 //   4. you've been active on the laptop for about 2 minutes
 //   5. at night, only if math is due within 24 hours
 // and at least 45 minutes have passed since the last offer.
@@ -68,6 +69,7 @@ enum MathOffer {
     static let minActiveMinutes = 2.0        // she's actually at the computer
     static let nightWithinHours = 24.0       // at night, only if math is due within a day
     static let quietMinutes = 45.0           // after an offer (taken or not), wait this long
+    static let minFreeMinutes = 60.0         // room for a real pomodoro block before the next busy block
 
     struct Due { let what: String; let at: Date; let hours: Double }
     struct Decision { let offer: Bool; let why: String; let due: Due? }
@@ -97,7 +99,7 @@ enum MathOffer {
         return "\(due.what) \(when) · \(done)"
     }
 
-    static func decide(now: Date, calendarFree: Bool, activeMinutes: Double, night: Bool, sessionRunning: Bool,
+    static func decide(now: Date, calendarFree: Bool, freeMinutes: Double?, activeMinutes: Double, night: Bool, sessionRunning: Bool,
                        mathMinutesToday: Double, minutesSinceOffer: Double?) -> Decision {
         let due = nextDue(after: now)
         func no(_ why: String) -> Decision { Decision(offer: false, why: why, due: due) }
@@ -105,6 +107,7 @@ enum MathOffer {
         guard let due, due.hours <= dueWithinHours else { return no("no math due this week") }
         if mathMinutesToday >= enoughMathMinutes { return no("already did math today") }
         if !calendarFree { return no("calendar is busy") }
+        if let f = freeMinutes, f < minFreeMinutes { return no("only \(Int(f)) min free before the next block") }
         if activeMinutes < minActiveMinutes { return no("not at the computer") }
         if night && due.hours > nightWithinHours { return no("night, and math is not due tomorrow") }
         if let m = minutesSinceOffer, m < quietMinutes { return no("offered recently") }
@@ -610,7 +613,7 @@ final class OfferEngine {
         if let end = lastSessionEnd, now.timeIntervalSince(end) < Self.quietAfterSession { return }
         let (_, free, freeMin) = StudyCache.calendar(at: now)
         let decision = MathOffer.decide(
-            now: now, calendarFree: free,
+            now: now, calendarFree: free, freeMinutes: freeMin,
             activeMinutes: activeSince.map { now.timeIntervalSince($0) / 60 } ?? 0,
             night: isNight(now), sessionRunning: running, mathMinutesToday: mathMinutesToday(now),
             minutesSinceOffer: lastOfferAt.map { now.timeIntervalSince($0) / 60 })
@@ -896,7 +899,7 @@ enum OfferCheck {
             lines.append("  · \(d.course) · \(d.title.prefix(50)) · due \(OfferEngine.dueWords(d.due, now: now)) · \(d.hoursLeft) h left")
         }
         let math = MathTime.logged(on: now)
-        let d = MathOffer.decide(now: now, calendarFree: free, activeMinutes: 99, night: false,
+        let d = MathOffer.decide(now: now, calendarFree: free, freeMinutes: freeMin, activeMinutes: 99, night: false,
                                  sessionRunning: false, mathMinutesToday: math, minutesSinceOffer: nil)
         lines.append("next math: \(d.due.map { "\($0.what), in \(Int($0.hours.rounded())) h" } ?? "none") · math today: \(Int(math)) min")
         lines.append("math offer by day (after ~2 min active): \(d.offer ? "yes: \(d.why)" : "no: \(d.why)")")
