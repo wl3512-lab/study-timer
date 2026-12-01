@@ -1,9 +1,14 @@
 // "lock in, hands-free": the timer offers itself instead of waiting to be opened.
 //
-// It offers only when all three are true:
-//   1. your calendar is free right now (busy blocks from the planner's ~/.study-cache.json)
-//   2. you've been active on the laptop for about 2 minutes
-//   3. homework you haven't finished is due soon (default 4 days; Settings changes it)
+// It offers a round of MATH only (11/30: other homework gets done anyway; math is
+// the one that needs a protected round). It offers only when all are true:
+//   1. math is due within 7 days (homework Thursdays 11:59 pm, quiz Fridays 11:59 pm)
+//   2. you've done under 25 min of math today
+//   3. your calendar is free right now (busy blocks from the planner's ~/.study-cache.json)
+//   4. you've been active on the laptop for about 2 minutes
+//   5. at night, only if math is due within 24 hours
+// and at least 45 minutes have passed since the last offer.
+// Same rule as analysis/math-offer.js in ml-arts-lock-in-handsfree.
 // You start it with one click or one key (⌃⌥L). Nothing starts on its own.
 //
 // Every offer, answer and start is logged on this Mac only, with the signals
@@ -46,6 +51,77 @@ struct OfferSignals: Codable {
     var night: Bool = false
     var pressure: Double? = nil     // hours left on what's due in 2 days ÷ free hours before it
     var offDay: Bool? = nil         // a held-out day: offers rest, "would have offered" is still logged
+    var mathMinutesToday: Double? = nil   // focus minutes of math sessions so far today
+}
+
+// ----- The math offer (mirrors analysis/math-offer.js) -----
+
+enum MathOffer {
+    struct Deadline { let what: String; let weekday: Int; let hour: Int; let minute: Int }   // weekday: 1 = Sunday
+    /// Math deadlines, local time. Edit if they move.
+    static let deadlines = [
+        Deadline(what: "math homework", weekday: 5, hour: 23, minute: 59),   // Thursdays
+        Deadline(what: "math quiz", weekday: 6, hour: 23, minute: 59),       // Fridays
+    ]
+    static let dueWithinHours = 7.0 * 24     // math is due this week
+    static let enoughMathMinutes = 25.0      // one full round of math today: leave her alone
+    static let minActiveMinutes = 2.0        // she's actually at the computer
+    static let nightWithinHours = 24.0       // at night, only if math is due within a day
+    static let quietMinutes = 45.0           // after an offer (taken or not), wait this long
+
+    struct Due { let what: String; let at: Date; let hours: Double }
+    struct Decision { let offer: Bool; let why: String; let due: Due? }
+
+    /// The next math deadline after `now`.
+    static func nextDue(after now: Date) -> Due? {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        var found: [(String, Date)] = []
+        for d in deadlines {
+            for k in 0...7 {
+                guard let day = cal.date(byAdding: .day, value: k, to: today),
+                      let at = cal.date(bySettingHour: d.hour, minute: d.minute, second: 0, of: day) else { continue }
+                if cal.component(.weekday, from: at) == d.weekday && at > now { found.append((d.what, at)); break }
+            }
+        }
+        guard let first = found.min(by: { $0.1 < $1.1 }) else { return nil }
+        return Due(what: first.0, at: first.1, hours: first.1.timeIntervalSince(now) / 3600)
+    }
+
+    /// "math homework due Thursday · no math yet today"
+    static func why(_ due: Due, mathMinutesToday: Double) -> String {
+        let when: String
+        if due.hours < 24 { when = "due in \(max(1, Int(due.hours.rounded()))) h" }
+        else { let f = DateFormatter(); f.dateFormat = "EEEE"; when = "due \(f.string(from: due.at))" }
+        let done = mathMinutesToday > 0 ? "\(Int(mathMinutesToday.rounded())) min of math so far today" : "no math yet today"
+        return "\(due.what) \(when) · \(done)"
+    }
+
+    static func decide(now: Date, calendarFree: Bool, activeMinutes: Double, night: Bool, sessionRunning: Bool,
+                       mathMinutesToday: Double, minutesSinceOffer: Double?) -> Decision {
+        let due = nextDue(after: now)
+        func no(_ why: String) -> Decision { Decision(offer: false, why: why, due: due) }
+        if sessionRunning { return no("already in a round") }
+        guard let due, due.hours <= dueWithinHours else { return no("no math due this week") }
+        if mathMinutesToday >= enoughMathMinutes { return no("already did math today") }
+        if !calendarFree { return no("calendar is busy") }
+        if activeMinutes < minActiveMinutes { return no("not at the computer") }
+        if night && due.hours > nightWithinHours { return no("night, and math is not due tomorrow") }
+        if let m = minutesSinceOffer, m < quietMinutes { return no("offered recently") }
+        return Decision(offer: true, why: why(due, mathMinutesToday: mathMinutesToday), due: due)
+    }
+}
+
+/// Focus minutes of math sessions, per day, kept in UserDefaults.
+enum MathTime {
+    private static func key(_ date: Date) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        return "mathMinutes-" + f.string(from: date)
+    }
+    static func logged(on date: Date = Date()) -> Double { UserDefaults.standard.double(forKey: key(date)) }
+    static func add(_ minutes: Double, on date: Date = Date()) {
+        UserDefaults.standard.set(logged(on: date) + minutes, forKey: key(date))
+    }
 }
 
 // ----- Off-days: some days the offer rests on purpose -----
@@ -220,6 +296,7 @@ enum LockinLog {
         let event: String     // snapshot, offer, accept, dismiss, ignored, start, holdout, logged, undo
         let via: String?      // click, hotkey, panel, join, preview
         let task: String?     // which homework you picked from the offer
+        var subject: String? = nil   // "math" on starts/accepts from a math offer
         let signals: OfferSignals
     }
 
@@ -263,8 +340,8 @@ enum LockinLog {
         return "this week: " + parts.joined(separator: " · ")
     }
 
-    static func write(_ event: String, via: String? = nil, task: String? = nil, _ signals: OfferSignals) {
-        let entry = Entry(ts: Date().timeIntervalSince1970.rounded(), event: event, via: via, task: task, signals: signals)
+    static func write(_ event: String, via: String? = nil, task: String? = nil, subject: String? = nil, _ signals: OfferSignals) {
+        let entry = Entry(ts: Date().timeIntervalSince1970.rounded(), event: event, via: via, task: task, subject: subject, signals: signals)
         guard var line = try? JSONEncoder().encode(entry) else { return }
         line.append(0x0A)
         if let handle = try? FileHandle(forWritingTo: url) {
@@ -324,7 +401,7 @@ struct OfferView: View {
                         .foregroundStyle(Color.white.opacity(0.6)).frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
-                .help("Not now (quiet for 30 minutes)")
+                .help("Not now (quiet for 45 minutes)")
             }
             ForEach(tasks) { t in
                 Button { onStart(t.id) } label: {
@@ -397,7 +474,7 @@ struct ReceiptView: View {
 @MainActor
 final class OfferEngine {
     static let activeNeeded: Double = 120          // seconds of use before an offer
-    static let quietAfterNo: Double = 30 * 60      // after "not now" or no answer
+    static let quietAfterOffer: Double = MathOffer.quietMinutes * 60   // after any offer, taken or not
     static let quietAfterSession: Double = 5 * 60  // a short break after a session ends
     static let offerShownFor: Double = 120         // then it slips away on its own
     static let maxTasks = 3
@@ -421,6 +498,10 @@ final class OfferEngine {
     private var pendingItem: DueItem?
     private var currentItem: DueItem?          // the homework this session is for
     private var focusRound: (start: Double, round: Int, minutes: Int)?   // the focus round being watched
+    private var lastOfferAt: Date?
+    private var shownMath = false              // the pill showing is a math offer
+    private var pendingSubject: String?
+    private var currentSubject: String?        // "math" when this session came from a math offer
     private var lastFocusLeft: Double = 0
     private var lastTodayRetry = Date.distantPast
     private var receiptPanel: NSPanel?
@@ -484,7 +565,17 @@ final class OfferEngine {
             sessionRunning: sessionRunning,
             hour: cal.component(.hour, from: now), weekday: cal.component(.weekday, from: now),
             night: isNight(now), pressure: StudyCache.pressure(at: now).0,
-            offDay: OffDays.isOff(now, every: model.offerOffDayEvery))
+            offDay: OffDays.isOff(now, every: model.offerOffDayEvery),
+            mathMinutesToday: (mathMinutesToday(now) * 10).rounded() / 10)
+    }
+
+    /// Math minutes logged today, plus the math round running right now.
+    func mathMinutesToday(_ now: Date = Date()) -> Double {
+        var m = MathTime.logged(on: now)
+        if currentSubject == "math", let f = focusRound, model.phase?.state == .focus {
+            m += max(0, Double(f.minutes) - lastFocusLeft / 60)
+        }
+        return m
     }
 
     private func check() {
@@ -508,10 +599,7 @@ final class OfferEngine {
         if let shown = shownAt {
             if running { hide() }
             else if now.timeIntervalSince(shown) > Self.offerShownFor {
-                if !isPreview {
-                    LockinLog.write("ignored", signals(now: now))
-                    quietUntil = isNight(now) ? Self.nextMorning(after: now) : now.addingTimeInterval(Self.quietAfterNo)
-                }
+                if !isPreview { LockinLog.write("ignored", signals(now: now)) }
                 hide()
             }
             return
@@ -520,24 +608,16 @@ final class OfferEngine {
         guard model.offersOn, !running, now >= quietUntil else { return }
         guard now.timeIntervalSince1970 >= model.offersPausedUntil else { return }   // paused (e.g. winter break)
         if let end = lastSessionEnd, now.timeIntervalSince(end) < Self.quietAfterSession { return }
-        guard let since = activeSince, now.timeIntervalSince(since) >= Self.activeNeeded else { return }
         let (_, free, freeMin) = StudyCache.calendar(at: now)
-        guard free else { return }
-
-        if isNight(now) {
-            // Late: you're usually relaxing, so only speak up when you're behind,
-            // and only once a night.
-            let (worst, tight) = StudyCache.pressure(at: now)
-            guard worst >= 0.6, !tight.isEmpty else { return }
-            quietUntil = Self.nextMorning(after: now)
-            if holdOut(now) { return }
-            show(items: tight, freeMinutes: freeMin, now: now, preview: false, night: true)
-            return
-        }
-        let items = StudyCache.due(at: now)
-        guard !items.isEmpty else { return }
+        let decision = MathOffer.decide(
+            now: now, calendarFree: free,
+            activeMinutes: activeSince.map { now.timeIntervalSince($0) / 60 } ?? 0,
+            night: isNight(now), sessionRunning: running, mathMinutesToday: mathMinutesToday(now),
+            minutesSinceOffer: lastOfferAt.map { now.timeIntervalSince($0) / 60 })
+        guard decision.offer else { return }
+        lastOfferAt = now
         if holdOut(now) { return }
-        show(items: items, freeMinutes: freeMin, now: now, preview: false)
+        showMath(why: decision.why, freeMinutes: freeMin, now: now, preview: false)
     }
 
     /// On an off-day the offer stays hidden, but the moment it would have
@@ -545,7 +625,6 @@ final class OfferEngine {
     private func holdOut(_ now: Date) -> Bool {
         guard OffDays.isOff(now, every: model.offerOffDayEvery) else { return false }
         LockinLog.write("holdout", signals(now: now, withBrowser: true))
-        if !isNight(now) { quietUntil = now.addingTimeInterval(Self.quietAfterNo) }
         return true
     }
 
@@ -572,8 +651,9 @@ final class OfferEngine {
         let minutes = finished ? planned : max(0, planned - lastFocusLeft / 60)
         if model.isPaused, s?.startUtc == f.start { return }   // paused mid-round: keep watching
         focusRound = nil
+        if currentSubject == "math", minutes > 0 { MathTime.add((minutes * 10).rounded() / 10) }
         if let item = currentItem, minutes >= 5 { sendToToday(minutes: Int(minutes.rounded()), item: item) }
-        if s == nil || p?.state == .finished { currentItem = nil }
+        if s == nil || p?.state == .finished { currentItem = nil; currentSubject = nil }
     }
 
     private func sendToToday(minutes: Int, item: DueItem) {
@@ -667,12 +747,24 @@ final class OfferEngine {
     func preview() {
         if shownAt != nil { hide() }
         let now = Date()
-        var items = StudyCache.due(at: now)
-        if items.isEmpty { items = StudyCache.due(at: now, days: 30) }
-        if items.isEmpty {
-            items = [DueItem(courseKey: nil, deadlineId: nil, course: "Example", title: "Nothing unfinished is due soon", due: now.addingTimeInterval(86_400), hoursLeft: 1)]
-        }
-        show(items: items, freeMinutes: StudyCache.calendar(at: now).2, now: now, preview: true)
+        let why = MathOffer.nextDue(after: now).map { MathOffer.why($0, mathMinutesToday: mathMinutesToday(now)) }
+            ?? "no math deadline set"
+        showMath(why: why, freeMinutes: StudyCache.calendar(at: now).2, now: now, preview: true)
+    }
+
+    /// The math pill: one row that says why, e.g. "math homework due Thursday · no math yet today".
+    private func showMath(why: String, freeMinutes: Double?, now: Date, preview: Bool) {
+        let setup = lastSetup
+        let view = OfferView(header: "\(Self.freeWords(freeMinutes, now: now)) · math?",
+                             tasks: [OfferTask(id: 0, title: why, detail: "\(setup.focus) min of math")],
+                             startLabel: "start \(setup.focus)",
+                             onStart: { [weak self] i in self?.accept(index: i, via: "click") },
+                             onDismiss: { [weak self] in self?.dismiss() })
+        panel = makePanel(NSHostingView(rootView: view))
+        shownAt = now
+        shownMath = true
+        isPreview = preview
+        LockinLog.write(preview ? "preview" : "offer", task: why, subject: "math", signals(now: now, withBrowser: true))
     }
 
     // ----- showing and answering -----
@@ -683,30 +775,6 @@ final class OfferEngine {
         let f = DateFormatter(); f.dateFormat = "h:mm a"
         let time = f.string(from: until).lowercased()
         return Calendar.current.isDate(until, inSameDayAs: now) ? "free till \(time)" : "free till tomorrow \(time)"
-    }
-
-    private func show(items: [DueItem], freeMinutes: Double?, now: Date, preview: Bool, night: Bool = false) {
-        let setup = lastSetup
-        let picked = Array(items.prefix(Self.maxTasks))
-        let tasks = picked.enumerated().map { i, item -> OfferTask in
-            let hours = item.hoursLeft == item.hoursLeft.rounded() ? String(Int(item.hoursLeft)) : String(format: "%.1f", item.hoursLeft)
-            return OfferTask(id: i,
-                             title: item.course.isEmpty ? item.title : "\(item.course) · \(item.title)",
-                             detail: "due \(Self.dueWords(item.due, now: now)) · \(hours) h left")
-        }
-        let header = night
-            ? "behind on \(picked.first.map { $0.course.isEmpty ? "homework" : $0.course } ?? "homework") · \(setup.focus) min tonight?"
-            : "\(Self.freeWords(freeMinutes, now: now)) · lock in?"
-        let view = OfferView(header: header, tasks: tasks, startLabel: "start \(setup.focus)",
-                             onStart: { [weak self] i in self?.accept(index: i, via: "click") },
-                             onDismiss: { [weak self] in self?.dismiss() })
-        let p = makePanel(NSHostingView(rootView: view))
-
-        panel = p
-        shownAt = now
-        shownItems = picked
-        isPreview = preview
-        LockinLog.write(preview ? "preview" : "offer", signals(now: now, withBrowser: true))
     }
 
     /// A floating, non-activating pill just under the menu bar icon.
@@ -754,23 +822,21 @@ final class OfferEngine {
     private func accept(index: Int, via: String) {
         guard shownAt != nil else { return }
         let item = index < shownItems.count ? shownItems[index] : nil
-        let task = item.map { "\($0.course) · \($0.title)" }
-        if !isPreview { LockinLog.write("accept", via: via, task: task, signals()) }
+        let subject = shownMath ? "math" : nil
+        let task = shownMath ? "math" : item.map { "\($0.course) · \($0.title)" }
+        if !isPreview { LockinLog.write("accept", via: via, task: task, subject: subject, signals()) }
         let wasPreview = isPreview
         hide()
         let s = lastSetup
         pendingVia = wasPreview ? "preview" : via
         pendingTask = task
         pendingItem = item
+        pendingSubject = wasPreview ? nil : subject
         model.start(focus: s.focus, brk: s.brk, rounds: s.rounds)
     }
 
     private func dismiss() {
-        if !isPreview {
-            LockinLog.write("dismiss", signals())
-            let now = Date()
-            quietUntil = isNight(now) ? Self.nextMorning(after: now) : now.addingTimeInterval(Self.quietAfterNo)
-        }
+        if !isPreview { LockinLog.write("dismiss", signals()) }
         hide()
     }
 
@@ -788,15 +854,17 @@ final class OfferEngine {
         let how = pendingVia ?? via
         let task = pendingTask
         currentItem = pendingItem
+        currentSubject = pendingSubject
         pendingVia = nil
         pendingTask = nil
         pendingItem = nil
+        pendingSubject = nil
         if let s = model.session {
             let d = UserDefaults.standard
             d.set(s.focus, forKey: "offerFocus"); d.set(s.brk, forKey: "offerBreak"); d.set(s.rounds, forKey: "offerRounds")
         }
         if panel != nil { hide() }
-        LockinLog.write("start", via: how, task: task, signals(withBrowser: true))
+        LockinLog.write("start", via: how, task: task, subject: currentSubject, signals(withBrowser: true))
     }
 
     nonisolated static func dueWords(_ due: Date, now: Date) -> String {
@@ -827,9 +895,11 @@ enum OfferCheck {
         for d in due.prefix(3) {
             lines.append("  · \(d.course) · \(d.title.prefix(50)) · due \(OfferEngine.dueWords(d.due, now: now)) · \(d.hoursLeft) h left")
         }
-        let (worst, tight) = StudyCache.pressure(at: now)
-        lines.append(String(format: "behind-ness (due in 2 days): %.2f (night offers at 0.60+), tight: %d", worst, tight.count))
-        lines.append("would offer by day (after ~2 min active): \(free && !due.isEmpty ? "yes" : "no")")
+        let math = MathTime.logged(on: now)
+        let d = MathOffer.decide(now: now, calendarFree: free, activeMinutes: 99, night: false,
+                                 sessionRunning: false, mathMinutesToday: math, minutesSinceOffer: nil)
+        lines.append("next math: \(d.due.map { "\($0.what), in \(Int($0.hours.rounded())) h" } ?? "none") · math today: \(Int(math)) min")
+        lines.append("math offer by day (after ~2 min active): \(d.offer ? "yes: \(d.why)" : "no: \(d.why)")")
         let every = UserDefaults.standard.object(forKey: "offerOffDayEvery") as? Int ?? 5
         lines.append("off-day today: \(OffDays.isOff(now, every: every) ? "yes (offers rest, would-offers logged as holdout)" : "no") · 1 in \(every)")
         lines.append(LockinLog.weekLine())
