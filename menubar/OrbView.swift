@@ -15,8 +15,19 @@ final class OrbMTKView: MTKView, MTKViewDelegate {
     var mode: OrbMode = .idle {
         didSet {
             modeSetAt = CACurrentMediaTime()
-            if window != nil && animator.isAnimating(for: mode) { isPaused = false }
+            if onScreen && animator.isAnimating(for: mode) { resume() }
         }
+    }
+
+    /// NSPopover keeps its content in a hidden window when closed, so check
+    /// occlusion, not just whether there is a window.
+    private var onScreen: Bool { window?.occlusionState.contains(.visible) == true }
+    private var occlusionObserver: NSObjectProtocol?
+
+    private func resume() {
+        guard isPaused else { return }
+        lastFrame = CACurrentMediaTime()
+        isPaused = false
     }
 
     init(renderer: OrbRenderer) {
@@ -35,8 +46,23 @@ final class OrbMTKView: MTKView, MTKViewDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        lastFrame = CACurrentMediaTime()
-        isPaused = window == nil
+        if let o = occlusionObserver { NotificationCenter.default.removeObserver(o) }
+        occlusionObserver = nil
+        if let w = window {
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.occlusionChanged() }
+            }
+        }
+        occlusionChanged()
+    }
+
+    private func occlusionChanged() {
+        if onScreen { resume() } else { isPaused = true }
+    }
+
+    deinit {
+        if let o = occlusionObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     /// The break clock keeps running between SwiftUI updates.
