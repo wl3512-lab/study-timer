@@ -196,4 +196,21 @@ func runOrbTests(_ check: (String, Bool) -> Void) {
     check("caption: angry", orbCaption(.phone(seconds: 15)) == "put the phone down")
     check("caption: break", orbCaption(.brk(elapsed: 3)) == "break · breathe out")
     check("caption: focus has none", orbCaption(.focus) == nil)
+
+    if let r = OrbRenderer.shared {
+        var calm = OrbAnimator()
+        calm.step(dt: 0.05, mode: .focus)
+        let u = calm.uniforms(pixels: SIMD2(128, 128), palette: .holo, background: .menuLight, look: 0.45, zoom: 2.3, aa: 1)
+        let cover = r.image(pixels: 128, uniforms: u).map(OrbRenderer.coverage) ?? 0
+        check("orb renders: covers 10–70% of the square", cover > 0.10 && cover < 0.70)
+
+        var mad = OrbAnimator()
+        for _ in 0..<60 { mad.step(dt: 0.05, mode: .phone(seconds: 20)) }
+        let ua = mad.uniforms(pixels: SIMD2(128, 128), palette: .holo, background: .menuLight, look: 0.45, zoom: 2.3, aa: 1)
+        let redCalm = r.image(pixels: 128, uniforms: u).map(OrbRenderer.meanRedMinusBlue) ?? 0
+        let redMad = r.image(pixels: 128, uniforms: ua).map(OrbRenderer.meanRedMinusBlue) ?? 0
+        check("angry orb is redder", redMad > redCalm + 0.1)
+    } else {
+        print("· no Metal device: render checks skipped")
+    }
 }

@@ -2938,6 +2938,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 if CommandLine.arguments.contains("--test") {
     exit(runTests() ? 0 : 1)
 }
+if let i = CommandLine.arguments.firstIndex(of: "--orb-snapshot"), i + 1 < CommandLine.arguments.count {
+    exit(writeOrbSnapshots(to: CommandLine.arguments[i + 1]) ? 0 : 1)
+}
 if CommandLine.arguments.contains("--offer-check") {
     print(MainActor.assumeIsolated { OfferCheck.report() })
     exit(0)
