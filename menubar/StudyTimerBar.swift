@@ -1797,9 +1797,6 @@ struct RunningView: View {
     @ViewBuilder
     private func content(_ p: PhaseInfo, eff: Double, now: Double) -> some View {
         let tint = Aura.tint(p.state)
-        let active = p.state == .focus || p.state == .brk
-        let progress = phaseProgress(session, p)
-        let b = breath(elapsed: eff - session.startUtc, remaining: p.remaining, active: active)
 
         VStack(spacing: 18) {
             HStack {
@@ -1809,23 +1806,28 @@ struct RunningView: View {
                     .font(Aura.mono(11)).foregroundStyle(Aura.muted)
             }
 
-            ZStack {
-                Glow(tint: Aura.glowTint(p.state, elapsed: eff - session.startUtc), breath: b, dimmed: model.isPaused)
-                ProgressRing(progress: progress, tint: tint, showHead: active)
-                VStack(spacing: 6) {
-                    if p.state == .finished {
-                        Text("done").font(Aura.display(34)).foregroundStyle(Aura.ink)
-                    } else {
-                        Text(formatClock(p.remaining))
-                            .font(Aura.mono(46))
-                            .kerning(-1.5)
-                            .monospacedDigit()
-                            .foregroundStyle(model.isPaused ? Aura.muted : Aura.ink)
-                    }
-                    Text(nextLine(p, now: now)).font(Aura.body(12)).foregroundStyle(Aura.muted)
+            let mode = orbMode(phase: p.state, paused: model.isPaused,
+                               phoneSeconds: PhoneBridge.shared.phoneSeconds,
+                               away: PhoneBridge.shared.isAway,
+                               breakElapsed: Double(session.brk * 60) - p.remaining)
+            VStack(spacing: 4) {
+                OrbSurface(mode: mode, background: OrbBackground(bg: currentTheme.bg, dark: currentTheme.dark))
+                    .frame(height: 200)
+                if p.state == .finished {
+                    Text("done").font(Aura.display(34)).foregroundStyle(Aura.ink)
+                } else {
+                    Text(formatClock(p.remaining))
+                        .font(Aura.mono(46))
+                        .kerning(-1.5)
+                        .monospacedDigit()
+                        .foregroundStyle(model.isPaused ? Aura.muted : Aura.ink)
                 }
+                Text(orbCaption(mode) ?? nextLine(p, now: now))
+                    .font(Aura.body(12))
+                    .foregroundStyle(Aura.muted)
+                    .textCase(orbCaption(mode) == nil ? nil : .uppercase)
+                    .kerning(orbCaption(mode) == nil ? 0 : 1.4)
             }
-            .frame(width: 220, height: 220)
             .accessibilityElement(children: .combine)
 
             HStack(spacing: 10) {
