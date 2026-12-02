@@ -838,7 +838,7 @@ final class TimerModel: ObservableObject {
     var pickPicture: ((ChimeEvent) -> Void)?   // the app shows the file picker
 
     // ----- Settings (saved as they change) -----
-    @Published var themeID = "aura" {
+    @Published var themeID = "pearl" {
         didSet {
             defaults.set(themeID, forKey: Key.theme)
             currentTheme = themes.first { $0.id == themeID } ?? themes[0]
@@ -899,7 +899,7 @@ final class TimerModel: ObservableObject {
     init() {
         let d = UserDefaults.standard
         d.register(defaults: [Key.notifications: true, Key.breakWarning: true, Key.ambientVolume: 0.5, Key.chimeVolume: 0.8])
-        themeID = d.string(forKey: Key.theme) ?? "aura"
+        themeID = d.string(forKey: Key.theme) ?? "pearl"
         currentTheme = themes.first { $0.id == themeID } ?? themes[0]
         notificationsOn = d.bool(forKey: Key.notifications)
         if let saved = d.stringArray(forKey: Key.alerts) {
@@ -1386,6 +1386,11 @@ struct Theme: Identifiable {
 }
 
 let themes: [Theme] = [
+    // Pearl: the light frosted look the glass orb was designed on (default).
+    Theme(id: "pearl", name: "Pearl", dark: false, bg: 0xF3F1F7, ink: 0x2B2742, muted: 0x6E6888,
+          line: 0x2B2742, lineAlpha: 0.10, glass: 0x2B2742, glassAlpha: 0.04,
+          wait: 0x9B86E8, focus: 0x6FA8E8, brk: 0x3FB892, done: 0xD39A3A, warn: 0xB06A00,
+          glow: 0.5, iridescent: false, templateIcon: false),
     Theme(id: "aura", name: "Aura", dark: true, bg: 0x0E1433, ink: 0xEEF1FF, muted: 0xA9B2D6,
           line: 0xAFC3FF, lineAlpha: 0.14, glass: 0xFFFFFF, glassAlpha: 0.05,
           wait: 0xB9A7FF, focus: 0x8CCBFF, brk: 0x7FE6C5, done: 0xFFD58C, warn: 0xFFC46B,
