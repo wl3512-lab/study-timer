@@ -582,6 +582,7 @@ func runTests() -> Bool {
     }
 
     runOrbTests(check)
+    MainActor.assumeIsolated { runBridgeTests(check) }
     print(failures == 0 ? "All passed" : "\(failures) failed")
     return failures == 0
 }

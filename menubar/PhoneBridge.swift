@@ -2,8 +2,10 @@
 // when it has seen your phone for 20 seconds in a row, so you notice even when
 // the timer tab isn't on screen. Local only: 127.0.0.1:8779, nothing leaves the Mac.
 //
-//   POST /phone {"phone": true}   phone up (sent again every few seconds while it lasts)
+//   POST /phone {"phone": true, "seconds": 12}  phone up for 12 s (sent every few seconds while
+//                                  it lasts; without "seconds" it means 20 s, the old sketch)
 //   POST /phone {"phone": false}  phone down
+//   POST /away  {"away": true|false}  you left the camera / came back
 //   GET  /session                 {"running", "focus", "remaining"}: the sketch's watch
 //                                 mode keeps the camera on only during focus
 //
@@ -27,7 +29,19 @@ final class PhoneBridge {
     /// A watch-mode sketch asked about the session in the last 10 s.
     var watcherAlive: Bool { Date().timeIntervalSince(lastWatcherPing) < 10 }
 
-    var isAlert: Bool { Date() < alertUntil }
+    private var phoneBase: (seconds: Double, at: Date)?
+    private(set) var awayUntil = Date.distantPast
+    /// Sends the "phone down?" notification. Tests swap it out.
+    lazy var notifier: () -> Void = { [weak self] in self?.notify() }
+
+    /// Seconds the phone has been up, while the sketch keeps reporting it.
+    var phoneSeconds: Double? {
+        guard let b = phoneBase, Date() < alertUntil else { return nil }
+        return b.seconds + Date().timeIntervalSince(b.at)
+    }
+    /// 15 s or more: the orb is angry and the menu bar says "phone down?".
+    var isAlert: Bool { (phoneSeconds ?? 0) >= 15 }
+    var isAway: Bool { Date() < awayUntil }
 
     func start() {
         let params = NWParameters.tcp
@@ -46,21 +60,31 @@ final class PhoneBridge {
         listener = l
     }
 
-    func set(phone: Bool) {
+    func set(phone: Bool, seconds: Double? = nil) {
         if phone {
-            if !isAlert { notify() }          // a new phone stretch: one notification
-            alertUntil = Date().addingTimeInterval(15)
+            let wasAlert = isAlert
+            phoneBase = (seconds ?? 20, Date())
+            alertUntil = Date().addingTimeInterval(15)      // clears itself with no news for 15 s
+            if !wasAlert && isAlert { notifier() }          // one notification per phone stretch
         } else {
             alertUntil = .distantPast
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["phone-down"])
+            phoneBase = nil
+            if Bundle.main.bundleIdentifier != nil {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["phone-down"])
+            }
         }
+        onChange?()
+    }
+
+    func set(away: Bool) {
+        awayUntil = away ? Date().addingTimeInterval(15) : .distantPast
         onChange?()
     }
 
     private func notify() {
         let content = UNMutableNotificationContent()
         content.title = "phone down?"
-        content.body = "Your phone's been up for 20 seconds. Your focus timer is still going."
+        content.body = "Your phone's been up for 15 seconds. Your focus timer is still going."
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: "phone-down", content: content, trigger: nil))
     }
@@ -156,7 +180,13 @@ final class PhoneBridge {
             } else if first.hasPrefix("POST /phone") {
                 let obj = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
                 if let phone = obj?["phone"] as? Bool {
-                    DispatchQueue.main.async { MainActor.assumeIsolated { PhoneBridge.shared.set(phone: phone) } }
+                    let seconds = obj?["seconds"] as? Double
+                    DispatchQueue.main.async { MainActor.assumeIsolated { PhoneBridge.shared.set(phone: phone, seconds: seconds) } }
+                } else { status = "400 Bad Request" }
+            } else if first.hasPrefix("POST /away") {
+                let obj = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
+                if let away = obj?["away"] as? Bool {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { PhoneBridge.shared.set(away: away) } }
                 } else { status = "400 Bad Request" }
             } else if !first.hasPrefix("OPTIONS") {
                 status = "404 Not Found"
@@ -171,4 +201,30 @@ final class PhoneBridge {
             conn.send(content: Data(reply.utf8), completion: .contentProcessed { _ in conn.cancel() })
         }
     }
+}
+
+// ===== Bridge tests (called from runTests) =====
+
+@MainActor
+func runBridgeTests(_ check: (String, Bool) -> Void) {
+    let b = PhoneBridge.shared
+    var fired = 0
+    let saved = b.notifier
+    b.notifier = { fired += 1 }
+    b.set(phone: true, seconds: 10)
+    check("phone 10 s: counting, not angry yet", (b.phoneSeconds.map { abs($0 - 10) < 0.5 } ?? false) && !b.isAlert && fired == 0)
+    b.set(phone: true, seconds: 16)
+    check("phone 16 s: angry + one notification", b.isAlert && fired == 1)
+    b.set(phone: true, seconds: 19)
+    check("same stretch: still one notification", fired == 1)
+    b.set(phone: false)
+    check("phone down clears it", b.phoneSeconds == nil && !b.isAlert)
+    b.set(phone: true, seconds: nil)
+    check("old sketch message (no seconds) counts as 20 s", b.isAlert && fired == 2)
+    b.set(phone: false)
+    b.set(away: true)
+    check("away on", b.isAway)
+    b.set(away: false)
+    check("away off", !b.isAway)
+    b.notifier = saved
 }
