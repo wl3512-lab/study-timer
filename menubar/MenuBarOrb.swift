@@ -15,11 +15,16 @@ final class MenuBarOrb {
     private var modeSetAt = Date()
     private var cached: NSImage?
 
-    func update(mode: OrbMode, progress: Double) {
+    /// `visible`: the orb is actually in the menu bar (not "time only") and
+    /// drawn with Metal. When it isn't, the 15 fps timer doesn't run.
+    func update(mode: OrbMode, progress: Double, visible: Bool) {
         if mode != self.mode { cached = nil }
         self.mode = mode
         modeSetAt = Date()
-        if animator.isAnimating(for: mode) { startTimer() }
+        if !visible {
+            timer?.invalidate()
+            timer = nil
+        } else if animator.isAnimating(for: mode) { startTimer() }
     }
 
     private func startTimer() {

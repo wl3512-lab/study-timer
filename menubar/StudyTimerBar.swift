@@ -2876,7 +2876,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = item?.button else { return }
         let orb = MenuBarOrb.shared
         guard let s = model.session, let p = model.phase else {
-            orb.update(mode: .idle, progress: 0)
+            orb.update(mode: .idle, progress: 0, visible: OrbRenderer.shared != nil)
             button.image = orb.image()
             button.title = ""
             button.toolTip = "Study Timer"
@@ -2886,7 +2886,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                            phoneSeconds: PhoneBridge.shared.phoneSeconds,
                            away: PhoneBridge.shared.isAway,
                            breakElapsed: Double(s.brk * 60) - p.remaining)
-        orb.update(mode: mode, progress: phaseProgress(s, p))
+        orb.update(mode: mode, progress: phaseProgress(s, p),
+                   visible: (model.barStyle != .time || PhoneBridge.shared.isAlert) && OrbRenderer.shared != nil)
 
         // The webcam sketch has seen your phone for 15 s: the orb is angry and says so.
         if PhoneBridge.shared.isAlert {
