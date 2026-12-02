@@ -581,6 +581,7 @@ func runTests() -> Bool {
               rms > 0.05 && rms < 0.25 && peak < 1 && g.gain == 0)
     }
 
+    runOrbTests(check)
     print(failures == 0 ? "All passed" : "\(failures) failed")
     return failures == 0
 }

@@ -12,8 +12,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts"
 # so the main file is compiled under that name.
 TMP=$(mktemp -d)
 cp StudyTimerBar.swift "$TMP/main.swift"
-swiftc -O -swift-version 5 -target arm64-apple-macos13 "$TMP/main.swift" Offer.swift PhoneBridge.swift -o "$TMP/arm64"
-swiftc -O -swift-version 5 -target x86_64-apple-macos13 "$TMP/main.swift" Offer.swift PhoneBridge.swift -o "$TMP/x86_64"
+SRC=("$TMP/main.swift" Offer.swift PhoneBridge.swift Orb.swift OrbShader.swift OrbRenderer.swift OrbView.swift MenuBarOrb.swift)
+swiftc -O -swift-version 5 -target arm64-apple-macos13 "${SRC[@]}" -o "$TMP/arm64"
+swiftc -O -swift-version 5 -target x86_64-apple-macos13 "${SRC[@]}" -o "$TMP/x86_64"
 lipo -create "$TMP/arm64" "$TMP/x86_64" -output "$APP/Contents/MacOS/StudyTimerBar"
 rm -rf "$TMP"
 
