@@ -1658,10 +1658,9 @@ struct GlassButton: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Aura.ink)
+                .foregroundStyle(frostedIcon)
                 .frame(width: 46, height: 46)
-                .background(Circle().fill(Aura.glass))
-                .overlay(Circle().strokeBorder(Aura.lineStrong, lineWidth: 1))
+                .background(FrostedFill(shape: Circle()))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1681,13 +1680,12 @@ struct InkButton: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon).font(.system(size: 11, weight: .bold))
-                Text(title).font(Aura.body(14, .semibold))
+                Text(title).font(Aura.body(14, .semibold)).lineLimit(1).fixedSize()
             }
-            .foregroundStyle(Aura.bg)
+            .foregroundStyle(frostedInk)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background(Capsule().fill(Aura.ink))
-            .shadow(color: (glow ?? .clear).opacity(0.45), radius: 12)
+            .background(FrostedFill(shape: Capsule(), primary: true))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -1703,10 +1701,12 @@ struct PillButton: View {
         Button(action: action) {
             Text(title)
                 .font(Aura.body(12, .semibold))
-                .foregroundStyle(Aura.ink)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(frostedInk)
                 .padding(.horizontal, 14)
                 .frame(height: height)
-                .overlay(Capsule().strokeBorder(Aura.lineStrong, lineWidth: 1))
+                .background(FrostedFill(shape: Capsule()))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

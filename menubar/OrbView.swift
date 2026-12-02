@@ -110,3 +110,35 @@ struct OrbSurface: View {
         .accessibilityHidden(true)
     }
 }
+
+/// Milky frosted glass: a soft shadow underneath, an inner highlight,
+/// and a faint rainbow rim on the one primary button.
+struct FrostedFill<S: InsettableShape>: View {
+    let shape: S
+    var primary = false
+
+    private static var rim: [Color] {
+        [0xFFD6EA, 0xD9D2FF, 0xC7ECFF, 0xE9FFE9, 0xFFF1C9, 0xFFD6EA].map {
+            Color(red: Double(($0 >> 16) & 0xFF) / 255, green: Double(($0 >> 8) & 0xFF) / 255, blue: Double($0 & 0xFF) / 255)
+        }
+    }
+
+    var body: some View {
+        shape
+            .fill(LinearGradient(colors: [Color.white.opacity(0.92), Color(red: 0.957, green: 0.949, blue: 0.973).opacity(0.70)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(
+                shape.strokeBorder(
+                    primary
+                        ? AnyShapeStyle(AngularGradient(colors: Self.rim, center: .center, angle: .degrees(200)))
+                        : AnyShapeStyle(LinearGradient(colors: [.white, Color(red: 0.86, green: 0.84, blue: 0.92).opacity(0.6)],
+                                                       startPoint: .topLeading, endPoint: .bottomTrailing)),
+                    lineWidth: 1.5))
+            .overlay(shape.inset(by: 3).stroke(Color.white.opacity(0.9), lineWidth: 1.5).blur(radius: 1.5).offset(y: 1).mask(shape))
+            .shadow(color: Color(red: 0.35, green: 0.31, blue: 0.51).opacity(0.22), radius: 11, y: 10)
+            .shadow(color: Color(red: 0.35, green: 0.31, blue: 0.51).opacity(0.06), radius: 3, y: 3)
+    }
+}
+
+let frostedInk = Color(red: 0.365, green: 0.349, blue: 0.439)    // #5d5970
+let frostedIcon = Color(red: 0.655, green: 0.635, blue: 0.741)   // #a7a2bd
