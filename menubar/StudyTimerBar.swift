@@ -2755,6 +2755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         UNUserNotificationCenter.current().delegate = notificationDelegate
         PhoneBridge.shared.onChange = { [weak self] in self?.updateButton() }
+        MenuBarOrb.shared.onFrame = { [weak self] in self?.updateButton() }
         PhoneBridge.shared.sessionInfo = { [weak self] in
             guard let m = self?.model, let s = m.session, let p = m.phase else { return ["running": false, "focus": false] }
             _ = s
@@ -2867,35 +2868,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func updateButton() {
         guard let button = item?.button else { return }
-        // The webcam sketch saw your phone for 20 s: a yellow ring that pulses.
-        if PhoneBridge.shared.isAlert {
-            let on = Int(Date().timeIntervalSince1970 * 2) % 2 == 0
-            let yellow = NSColor(calibratedRed: 1, green: 0.84, blue: 0.35, alpha: on ? 1 : 0.35)
-            var progress = 1.0
-            if let s = model.session, let p = model.phase { progress = phaseProgress(s, p) }
-            button.image = ringIcon(progress: progress, tint: yellow, template: false)
-            button.title = " phone down?"
-            button.toolTip = "Your webcam timer sees your phone"
-            return
-        }
+        let orb = MenuBarOrb.shared
         guard let s = model.session, let p = model.phase else {
-            button.image = templateSymbol("circle")
+            orb.update(mode: .idle, progress: 0)
+            button.image = orb.image()
             button.title = ""
             button.toolTip = "Study Timer"
             return
         }
-        let template = currentTheme.templateIcon
-        let tint = template ? NSColor.black.withAlphaComponent(model.isPaused ? 0.55 : 1)
-                            : nsColor(Aura.hex(p.state), model.isPaused ? 0.55 : 1)
-        let ring = ringIcon(progress: phaseProgress(s, p), tint: tint, template: template)
-        let time = p.state == .finished ? "done" : (model.barMinutes ? formatShort(p.remaining) : formatClock(p.remaining))
+        let mode = orbMode(phase: p.state, paused: model.isPaused,
+                           phoneSeconds: PhoneBridge.shared.phoneSeconds,
+                           away: PhoneBridge.shared.isAway,
+                           breakElapsed: Double(s.brk * 60) - p.remaining)
+        orb.update(mode: mode, progress: phaseProgress(s, p))
 
+        // The webcam sketch has seen your phone for 15 s: the orb is angry and says so.
+        if PhoneBridge.shared.isAlert {
+            button.image = orb.image()
+            button.title = " phone down?"
+            button.toolTip = "Your webcam timer sees your phone"
+            return
+        }
+        let time = p.state == .finished ? "done" : (model.barMinutes ? formatShort(p.remaining) : formatClock(p.remaining))
         switch model.barStyle {
         case .ringAndTime:
-            button.image = ring
+            button.image = orb.image()
             button.title = " \(time)"
         case .ring:
-            button.image = ring
+            button.image = orb.image()
             button.title = ""
         case .time:
             button.image = nil
@@ -2904,37 +2904,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.toolTip = p.state == .finished
             ? "Session finished"
             : "\(model.isPaused ? "Paused · " : "")Round \(max(1, p.round)) of \(s.rounds) · \(formatClock(p.remaining)) left"
-    }
-
-    // A tiny version of the panel's ring, in the phase's color.
-    func ringIcon(progress: Double, tint: NSColor, template: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
-            let center = NSPoint(x: 8, y: 8), radius: CGFloat = 6
-            let track = NSBezierPath()
-            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
-            track.lineWidth = 2.5
-            tint.withAlphaComponent(0.3).setStroke()
-            track.stroke()
-            if progress > 0 {
-                let arc = NSBezierPath()
-                arc.appendArc(withCenter: center, radius: radius, startAngle: 90,
-                              endAngle: 90 - 360 * CGFloat(progress), clockwise: true)
-                arc.lineWidth = 2.5
-                arc.lineCapStyle = .round
-                tint.setStroke()
-                arc.stroke()
-            }
-            return true
-        }
-        image.isTemplate = template
-        image.accessibilityDescription = "Study Timer"
-        return image
-    }
-
-    func templateSymbol(_ name: String) -> NSImage? {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Study Timer")
-        image?.isTemplate = true
-        return image
     }
 }
 
