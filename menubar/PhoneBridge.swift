@@ -33,11 +33,15 @@ final class PhoneBridge {
     private(set) var awayUntil = Date.distantPast
     /// Sends the "phone down?" notification. Tests swap it out.
     lazy var notifier: () -> Void = { [weak self] in self?.notify() }
+    /// The clock the phone stretch is measured with. Tests swap it out.
+    var now: () -> Date = Date.init
+    private var notifiedThisStretch = false
 
     /// Seconds the phone has been up, while the sketch keeps reporting it.
     var phoneSeconds: Double? {
-        guard let b = phoneBase, Date() < alertUntil else { return nil }
-        return b.seconds + Date().timeIntervalSince(b.at)
+        let t = now()
+        guard let b = phoneBase, t < alertUntil else { return nil }
+        return b.seconds + t.timeIntervalSince(b.at)
     }
     /// 15 s or more: the orb is angry and the menu bar says "phone down?".
     var isAlert: Bool { (phoneSeconds ?? 0) >= 15 }
@@ -62,18 +66,29 @@ final class PhoneBridge {
 
     func set(phone: Bool, seconds: Double? = nil) {
         if phone {
-            let wasAlert = isAlert
-            phoneBase = (seconds ?? 20, Date())
-            alertUntil = Date().addingTimeInterval(15)      // clears itself with no news for 15 s
-            if !wasAlert && isAlert { notifier() }          // one notification per phone stretch
+            if phoneSeconds == nil { notifiedThisStretch = false }   // the last stretch timed out
+            phoneBase = (seconds ?? 20, now())
+            alertUntil = now().addingTimeInterval(15)       // clears itself with no news for 15 s
         } else {
+            notifiedThisStretch = false
             alertUntil = .distantPast
             phoneBase = nil
             if Bundle.main.bundleIdentifier != nil {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["phone-down"])
             }
         }
+        poll()
         onChange?()
+    }
+
+    /// One notification per phone stretch, once it reaches 15 s. Called on every
+    /// message and from the app's 0.5 s timer, since the count runs between messages.
+    func poll() {
+        guard phoneSeconds != nil else { notifiedThisStretch = false; return }
+        if isAlert && !notifiedThisStretch {
+            notifiedThisStretch = true
+            notifier()
+        }
     }
 
     func set(away: Bool) {
@@ -226,5 +241,22 @@ func runBridgeTests(_ check: (String, Bool) -> Void) {
     check("away on", b.isAway)
     b.set(away: false)
     check("away off", !b.isAway)
+
+    // The new sketch reports every 3 s; 15 s is crossed between messages.
+    var t = Date()
+    b.now = { t }
+    fired = 0
+    for s in stride(from: 3.0, through: 24.0, by: 3.0) {
+        b.set(phone: true, seconds: s)
+        t += 1.5; b.poll()
+        t += 1.5; b.poll()
+    }
+    check("seconds every 3 s up to 24: exactly one notification", fired == 1)
+    t += 16; b.poll()
+    check("no news for 15 s: stretch over", b.phoneSeconds == nil)
+    b.set(phone: true, seconds: 16)
+    check("next stretch notifies again", fired == 2)
+    b.set(phone: false)
+    b.now = Date.init
     b.notifier = saved
 }

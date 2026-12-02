@@ -2775,6 +2775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.model.tick()
+                PhoneBridge.shared.poll()
                 self?.updateButton()
                 if let m = self?.model, m.cameraWatch, m.phase?.state == .focus, !m.isPaused {
                     PhoneBridge.shared.openWatcherIfNeeded()
